@@ -1,33 +1,48 @@
-// Aether Notes — Best-of-the-best notes app
-// Features: quick capture, typing, dictation, voice notes, tags, search, pin, offline, export for Google Drive
+// Aether Notes v2 — finished product
+// Rich text, folders, dictation, voice notes, proper PWA install, auto Google Drive backup
 
-const DB_KEY = 'aether_notes_v1';
+const DB_KEY = 'aether_notes_v2';
+const FOLDERS_KEY = 'aether_folders_v2';
+const DRIVE_CLIENT_KEY = 'aether_drive_client';
+const DRIVE_FILE_NAME = 'aether-notes-backup.json';
 
 let notes = [];
+let folders = [];
 let currentNoteId = null;
+let activeFolder = 'all';
 let recognition = null;
 let isDictating = false;
 let mediaRecorder = null;
 let audioChunks = [];
 let isRecording = false;
+let deferredPrompt = null;
+let driveToken = null;
+let driveFileId = null;
+let syncTimer = null;
 
 // ---------- Persistence ----------
-function loadNotes() {
+function loadData() {
   try {
-    const raw = localStorage.getItem(DB_KEY);
-    notes = raw ? JSON.parse(raw) : [];
+    notes = JSON.parse(localStorage.getItem(DB_KEY) || '[]');
+    folders = JSON.parse(localStorage.getItem(FOLDERS_KEY) || '[{"id":"inbox","name":"Inbox"}]');
   } catch (e) {
     notes = [];
+    folders = [{ id: 'inbox', name: 'Inbox' }];
   }
+  if (!folders.find(f => f.id === 'inbox')) folders.unshift({ id: 'inbox', name: 'Inbox' });
+  renderFolders();
+  renderChips();
   renderList();
 }
 
-function saveNotes() {
+function saveData() {
   localStorage.setItem(DB_KEY, JSON.stringify(notes));
+  localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
+  scheduleDriveSync();
 }
 
 function uid() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
 // ---------- Rendering ----------
@@ -35,16 +50,13 @@ function renderList(filter = '') {
   const list = document.getElementById('notesList');
   const q = filter.toLowerCase().trim();
 
-  let filtered = notes;
-  if (q) {
-    filtered = notes.filter(n =>
-      (n.title || '').toLowerCase().includes(q) ||
-      (n.content || '').toLowerCase().includes(q) ||
-      (n.tags || []).some(t => t.toLowerCase().includes(q))
-    );
-  }
+  let filtered = notes.filter(n => {
+    if (activeFolder !== 'all' && n.folderId !== activeFolder) return false;
+    if (!q) return true;
+    const text = (n.title || '') + ' ' + (n.content || '').replace(/<[^>]+>/g, ' ');
+    return text.toLowerCase().includes(q);
+  });
 
-  // Sort: pinned first, then by updated
   filtered.sort((a, b) => {
     if (a.pinned && !b.pinned) return -1;
     if (!a.pinned && b.pinned) return 1;
@@ -52,33 +64,67 @@ function renderList(filter = '') {
   });
 
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="empty"><h2>No notes yet</h2><p>Tap + to capture your first thought.</p></div>`;
+    list.innerHTML = `<div class="empty"><h2>No notes</h2><p>Tap + to capture a thought.</p></div>`;
     return;
   }
 
-  list.innerHTML = filtered.map(n => `
-    <div class="note-card ${n.pinned ? 'pinned' : ''}" data-id="${n.id}">
-      <h3>${escapeHtml(n.title || 'Untitled')}</h3>
-      <p>${escapeHtml((n.content || '').slice(0, 180)) || 'No content'}</p>
-      ${(n.tags && n.tags.length) ? `<div class="tags">${n.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
-      <div class="note-meta">
-        <span>${n.voiceNotes && n.voiceNotes.length ? '🎙️ ' + n.voiceNotes.length : ''}</span>
-        <span>${formatDate(n.updated)}</span>
-      </div>
-    </div>
-  `).join('');
+  list.innerHTML = filtered.map(n => {
+    const plain = (n.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return `
+      <div class="note-card ${n.pinned ? 'pinned' : ''}" data-id="${n.id}">
+        <h3>${escapeHtml(n.title || 'Untitled')}</h3>
+        <div class="preview">${escapeHtml(plain.slice(0, 140) || 'No content')}</div>
+        <div class="note-meta">
+          <span>${n.voiceNotes?.length ? '🎙️ ' + n.voiceNotes.length : ''}</span>
+          <span>${formatDate(n.updated)}</span>
+        </div>
+      </div>`;
+  }).join('');
 
   list.querySelectorAll('.note-card').forEach(card => {
     card.addEventListener('click', () => openNote(card.dataset.id));
   });
 }
 
+function renderChips() {
+  const el = document.getElementById('folderChips');
+  const chips = [{ id: 'all', name: 'All' }, ...folders];
+  el.innerHTML = chips.map(f =>
+    `<button class="chip ${activeFolder === f.id ? 'active' : ''}" data-id="${f.id}">${escapeHtml(f.name)}</button>`
+  ).join('');
+  el.querySelectorAll('.chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeFolder = btn.dataset.id;
+      renderChips();
+      renderList(document.getElementById('search').value);
+    });
+  });
+}
+
+function renderFolders() {
+  const el = document.getElementById('foldersList');
+  el.innerHTML = folders.map(f =>
+    `<div class="folder-item ${activeFolder === f.id ? 'active' : ''}" data-id="${f.id}">
+       <span>${escapeHtml(f.name)}</span>
+       <span>${notes.filter(n => n.folderId === f.id).length}</span>
+     </div>`
+  ).join('');
+  el.querySelectorAll('.folder-item').forEach(item => {
+    item.addEventListener('click', () => {
+      activeFolder = item.dataset.id;
+      document.getElementById('foldersPanel').classList.remove('open');
+      renderChips();
+      renderList(document.getElementById('search').value);
+    });
+  });
+}
+
 function escapeHtml(str) {
   return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"');
 }
 
 function formatDate(ts) {
@@ -87,20 +133,21 @@ function formatDate(ts) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-// ---------- Note CRUD ----------
+// ---------- Notes ----------
 function createNote() {
+  const folderId = activeFolder === 'all' ? 'inbox' : activeFolder;
   const note = {
     id: uid(),
     title: '',
     content: '',
-    tags: [],
+    folderId,
     pinned: false,
     created: Date.now(),
     updated: Date.now(),
     voiceNotes: []
   };
   notes.unshift(note);
-  saveNotes();
+  saveData();
   openNote(note.id);
 }
 
@@ -108,9 +155,8 @@ function openNote(id) {
   currentNoteId = id;
   const note = notes.find(n => n.id === id);
   if (!note) return;
-
   document.getElementById('noteTitle').value = note.title || '';
-  document.getElementById('noteContent').value = note.content || '';
+  document.getElementById('noteContent').innerHTML = note.content || '';
   document.getElementById('pinBtn').classList.toggle('active', !!note.pinned);
   renderVoiceNotes(note);
   document.getElementById('editor').classList.add('open');
@@ -122,6 +168,7 @@ function closeEditor() {
   document.getElementById('editor').classList.remove('open');
   currentNoteId = null;
   renderList(document.getElementById('search').value);
+  renderChips();
 }
 
 function saveCurrentNote() {
@@ -129,104 +176,93 @@ function saveCurrentNote() {
   const note = notes.find(n => n.id === currentNoteId);
   if (!note) return;
   note.title = document.getElementById('noteTitle').value.trim();
-  note.content = document.getElementById('noteContent').value;
+  note.content = document.getElementById('noteContent').innerHTML;
   note.updated = Date.now();
-  saveNotes();
+  saveData();
 }
 
 function deleteCurrentNote() {
-  if (!currentNoteId) return;
-  if (!confirm('Delete this note permanently?')) return;
+  if (!currentNoteId || !confirm('Delete this note?')) return;
   notes = notes.filter(n => n.id !== currentNoteId);
-  saveNotes();
+  saveData();
   closeEditor();
 }
 
 function togglePin() {
   if (!currentNoteId) return;
   const note = notes.find(n => n.id === currentNoteId);
-  if (!note) return;
   note.pinned = !note.pinned;
   document.getElementById('pinBtn').classList.toggle('active', note.pinned);
-  saveNotes();
+  saveData();
 }
 
-// ---------- Tags ----------
-function openTagsModal() {
+// ---------- Folders ----------
+function openFolderModal() {
   if (!currentNoteId) return;
   const note = notes.find(n => n.id === currentNoteId);
-  renderCurrentTags(note);
-  document.getElementById('tagsModal').classList.add('open');
-  document.getElementById('tagInput').focus();
-}
-
-function renderCurrentTags(note) {
-  const container = document.getElementById('currentTags');
-  container.innerHTML = (note.tags || []).map((t, i) =>
-    `<span class="tag" style="cursor:pointer;" data-i="${i}">${escapeHtml(t)} ✕</span>`
+  const sel = document.getElementById('folderSelect');
+  sel.innerHTML = folders.map(f =>
+    `<option value="${f.id}" ${f.id === note.folderId ? 'selected' : ''}>${escapeHtml(f.name)}</option>`
   ).join('');
-  container.querySelectorAll('.tag').forEach(el => {
-    el.addEventListener('click', () => {
-      note.tags.splice(+el.dataset.i, 1);
-      renderCurrentTags(note);
-      saveNotes();
-    });
-  });
+  document.getElementById('folderModal').classList.add('open');
 }
 
-function addTag(value) {
-  if (!currentNoteId || !value.trim()) return;
+function saveFolderChoice() {
+  if (!currentNoteId) return;
   const note = notes.find(n => n.id === currentNoteId);
-  const tag = value.trim().toLowerCase();
-  if (!note.tags) note.tags = [];
-  if (!note.tags.includes(tag)) {
-    note.tags.push(tag);
-    renderCurrentTags(note);
-    saveNotes();
-  }
-  document.getElementById('tagInput').value = '';
+  note.folderId = document.getElementById('folderSelect').value;
+  saveData();
+  document.getElementById('folderModal').classList.remove('open');
 }
 
-// ---------- Dictation (Speech-to-Text) ----------
+function newFolder() {
+  const name = prompt('Folder name');
+  if (!name?.trim()) return;
+  folders.push({ id: uid(), name: name.trim() });
+  saveData();
+  renderFolders();
+  renderChips();
+}
+
+// ---------- Rich text ----------
+document.querySelectorAll('.format-toolbar button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const cmd = btn.dataset.cmd;
+    const val = btn.dataset.value || null;
+    document.execCommand(cmd, false, val);
+    document.getElementById('noteContent').focus();
+    saveCurrentNote();
+  });
+});
+
+// ---------- Dictation ----------
 function initSpeech() {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    console.warn('Speech Recognition not supported');
-    return;
-  }
-  recognition = new SpeechRecognition();
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  recognition = new SR();
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.lang = 'en-US';
 
   recognition.onresult = (e) => {
     let final = '';
-    let interim = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      const transcript = e.results[i][0].transcript;
-      if (e.results[i].isFinal) final += transcript + ' ';
-      else interim += transcript;
+      if (e.results[i].isFinal) final += e.results[i][0].transcript + ' ';
     }
-    const ta = document.getElementById('noteContent');
     if (final) {
-      ta.value += final;
+      const el = document.getElementById('noteContent');
+      el.focus();
+      document.execCommand('insertText', false, final);
       saveCurrentNote();
     }
   };
-
-  recognition.onerror = (e) => {
-    console.error(e);
-    stopDictation();
-  };
-
-  recognition.onend = () => {
-    if (isDictating) recognition.start();
-  };
+  recognition.onerror = () => stopDictation();
+  recognition.onend = () => { if (isDictating) recognition.start(); };
 }
 
 function toggleDictation() {
   if (!recognition) {
-    alert('Dictation not supported in this browser. Try Chrome.');
+    alert('Dictation needs Chrome.');
     return;
   }
   if (isDictating) stopDictation();
@@ -236,7 +272,7 @@ function toggleDictation() {
 function startDictation() {
   isDictating = true;
   document.getElementById('dictateBtn').classList.add('listening');
-  document.getElementById('dictateBtn').textContent = '⏹️ Stop Dictating';
+  document.getElementById('dictateBtn').textContent = '⏹️ Stop';
   recognition.start();
 }
 
@@ -248,7 +284,7 @@ function stopDictation() {
   saveCurrentNote();
 }
 
-// ---------- Voice Notes (Audio Recording) ----------
+// ---------- Voice notes ----------
 async function toggleRecord() {
   if (isRecording) stopRecording();
   else await startRecording();
@@ -267,12 +303,8 @@ async function startRecording() {
         const note = notes.find(n => n.id === currentNoteId);
         if (!note) return;
         if (!note.voiceNotes) note.voiceNotes = [];
-        note.voiceNotes.push({
-          id: uid(),
-          data: reader.result,
-          created: Date.now()
-        });
-        saveNotes();
+        note.voiceNotes.push({ id: uid(), data: reader.result, created: Date.now() });
+        saveData();
         renderVoiceNotes(note);
       };
       reader.readAsDataURL(blob);
@@ -280,10 +312,10 @@ async function startRecording() {
     };
     mediaRecorder.start();
     isRecording = true;
-    document.getElementById('recordBtn').textContent = '⏹️ Stop Recording';
+    document.getElementById('recordBtn').textContent = '⏹️ Stop';
     document.getElementById('recordBtn').classList.add('listening');
   } catch (err) {
-    alert('Microphone permission required for voice notes.');
+    alert('Microphone permission required.');
   }
 }
 
@@ -291,14 +323,14 @@ function stopRecording() {
   if (mediaRecorder && isRecording) {
     mediaRecorder.stop();
     isRecording = false;
-    document.getElementById('recordBtn').textContent = '🔴 Record Voice';
+    document.getElementById('recordBtn').textContent = '🔴 Voice';
     document.getElementById('recordBtn').classList.remove('listening');
   }
 }
 
 function renderVoiceNotes(note) {
   const list = document.getElementById('voiceList');
-  if (!note.voiceNotes || note.voiceNotes.length === 0) {
+  if (!note.voiceNotes?.length) {
     list.innerHTML = '<p style="color:var(--muted);font-size:14px;">No voice notes yet.</p>';
     return;
   }
@@ -308,67 +340,166 @@ function renderVoiceNotes(note) {
       <button data-id="${v.id}">Delete</button>
     </div>
   `).join('');
-
   list.querySelectorAll('button').forEach(btn => {
     btn.addEventListener('click', () => {
       note.voiceNotes = note.voiceNotes.filter(x => x.id !== btn.dataset.id);
-      saveNotes();
+      saveData();
       renderVoiceNotes(note);
     });
   });
 }
 
-// ---------- Export (for Google Drive) ----------
-function exportAll() {
-  const data = JSON.stringify(notes, null, 2);
-  const blob = new Blob([data], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `aether-notes-backup-${new Date().toISOString().slice(0,10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  alert('Backup downloaded. Upload this file to Google Drive to keep your single repository safe.');
+// ---------- Google Drive auto-sync ----------
+function getClientId() {
+  return localStorage.getItem(DRIVE_CLIENT_KEY) || '';
 }
 
-function exportCurrent() {
-  if (!currentNoteId) return;
-  const note = notes.find(n => n.id === currentNoteId);
-  const md = `# ${note.title || 'Untitled'}\n\n${note.content || ''}\n\nTags: ${(note.tags || []).join(', ')}\n`;
-  const blob = new Blob([md], { type: 'text/markdown' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${(note.title || 'note').replace(/[^a-z0-9]/gi, '_')}.md`;
-  a.click();
-  URL.revokeObjectURL(url);
+function setClientId(id) {
+  localStorage.setItem(DRIVE_CLIENT_KEY, id.trim());
 }
+
+async function initDriveAuth() {
+  const clientId = getClientId();
+  if (!clientId || !window.google) {
+    document.getElementById('driveStatus').textContent = 'Not connected';
+    return;
+  }
+  try {
+    const tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: (resp) => {
+        if (resp.error) {
+          document.getElementById('driveStatus').textContent = 'Auth failed';
+          return;
+        }
+        driveToken = resp.access_token;
+        document.getElementById('driveStatus').textContent = 'Connected — syncing…';
+        findOrCreateDriveFile().then(() => syncToDrive());
+      }
+    });
+    tokenClient.requestAccessToken({ prompt: '' });
+  } catch (e) {
+    console.warn(e);
+  }
+}
+
+async function findOrCreateDriveFile() {
+  if (!driveToken) return;
+  const q = `name='${DRIVE_FILE_NAME}' and trashed=false`;
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&spaces=drive&fields=files(id,name)`, {
+    headers: { Authorization: `Bearer ${driveToken}` }
+  });
+  const data = await res.json();
+  if (data.files?.length) {
+    driveFileId = data.files[0].id;
+  } else {
+    const meta = { name: DRIVE_FILE_NAME, mimeType: 'application/json' };
+    const create = await fetch('https://www.googleapis.com/drive/v3/files', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${driveToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(meta)
+    });
+    const created = await create.json();
+    driveFileId = created.id;
+  }
+}
+
+async function syncToDrive() {
+  if (!driveToken || !driveFileId) return;
+  const payload = JSON.stringify({ notes, folders, exported: Date.now() }, null, 2);
+  const boundary = 'aether';
+  const body =
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+    JSON.stringify({ name: DRIVE_FILE_NAME }) +
+    `\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
+    payload +
+    `\r\n--${boundary}--`;
+
+  await fetch(`https://www.googleapis.com/upload/drive/v3/files/${driveFileId}?uploadType=multipart`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${driveToken}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`
+    },
+    body
+  });
+  document.getElementById('driveStatus').textContent = 'Synced ' + new Date().toLocaleTimeString();
+}
+
+function scheduleDriveSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (driveToken && driveFileId) syncToDrive();
+  }, 2500);
+}
+
+function openDriveModal() {
+  document.getElementById('clientIdInput').value = getClientId();
+  document.getElementById('driveModal').classList.add('open');
+}
+
+function connectDrive() {
+  const id = document.getElementById('clientIdInput').value.trim();
+  if (!id) {
+    alert('Enter your Google OAuth Client ID');
+    return;
+  }
+  setClientId(id);
+  document.getElementById('driveModal').classList.remove('open');
+  initDriveAuth();
+}
+
+// ---------- PWA Install ----------
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  document.getElementById('installBanner').hidden = false;
+});
+
+document.getElementById('installBtn').addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const { outcome } = await deferredPrompt.userChoice;
+  if (outcome === 'accepted') document.getElementById('installBanner').hidden = true;
+  deferredPrompt = null;
+});
+
+document.getElementById('dismissInstall').addEventListener('click', () => {
+  document.getElementById('installBanner').hidden = true;
+});
 
 // ---------- Events ----------
 document.getElementById('newNoteBtn').addEventListener('click', createNote);
 document.getElementById('backBtn').addEventListener('click', closeEditor);
 document.getElementById('deleteBtn').addEventListener('click', deleteCurrentNote);
 document.getElementById('pinBtn').addEventListener('click', togglePin);
-document.getElementById('tagsBtn').addEventListener('click', openTagsModal);
-document.getElementById('closeTags').addEventListener('click', () => {
-  document.getElementById('tagsModal').classList.remove('open');
+document.getElementById('folderBtn').addEventListener('click', openFolderModal);
+document.getElementById('closeFolderModal').addEventListener('click', () => {
+  document.getElementById('folderModal').classList.remove('open');
 });
-document.getElementById('tagInput').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') addTag(e.target.value);
+document.getElementById('saveFolder').addEventListener('click', saveFolderChoice);
+document.getElementById('foldersToggle').addEventListener('click', () => {
+  document.getElementById('foldersPanel').classList.add('open');
 });
+document.getElementById('closeFolders').addEventListener('click', () => {
+  document.getElementById('foldersPanel').classList.remove('open');
+});
+document.getElementById('newFolderBtn').addEventListener('click', newFolder);
+document.getElementById('driveBtn').addEventListener('click', openDriveModal);
+document.getElementById('closeDrive').addEventListener('click', () => {
+  document.getElementById('driveModal').classList.remove('open');
+});
+document.getElementById('connectDrive').addEventListener('click', connectDrive);
 document.getElementById('dictateBtn').addEventListener('click', toggleDictation);
 document.getElementById('recordBtn').addEventListener('click', toggleRecord);
-document.getElementById('exportBtn').addEventListener('click', () => {
-  if (currentNoteId) exportCurrent();
-  else exportAll();
-});
-
 document.getElementById('search').addEventListener('input', (e) => renderList(e.target.value));
-
 document.getElementById('noteTitle').addEventListener('input', saveCurrentNote);
 document.getElementById('noteContent').addEventListener('input', saveCurrentNote);
 
-// Auto-save on visibility change
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) saveCurrentNote();
 });
@@ -379,20 +510,24 @@ if ('serviceWorker' in navigator) {
 }
 
 initSpeech();
-loadNotes();
+loadData();
 
-// Sample note on first run
 if (notes.length === 0) {
   notes.push({
     id: uid(),
-    title: 'Welcome to Aether Notes',
-    content: 'This is your single repository for all notes.\n\n• Type freely\n• Tap Dictate to speak (speech-to-text)\n• Record Voice Notes that stay attached\n• Use tags and search\n• Export backups and upload them to Google Drive\n\nEverything stays on your device until you choose to export.',
-    tags: ['welcome'],
+    title: 'Welcome to Aether',
+    content: '<p>Your single repository for every thought.</p><ul><li>Rich text — bold, italic, bullets</li><li>Folders to organize</li><li>Dictate or record voice notes</li><li>Automatic Google Drive backup</li></ul><p>Tap the cloud icon to connect Drive once. After that, every change syncs automatically.</p>',
+    folderId: 'inbox',
     pinned: true,
     created: Date.now(),
     updated: Date.now(),
     voiceNotes: []
   });
-  saveNotes();
+  saveData();
   renderList();
+}
+
+// Try silent Drive reconnect if client ID already saved
+if (getClientId()) {
+  window.addEventListener('load', () => setTimeout(initDriveAuth, 800));
 }
