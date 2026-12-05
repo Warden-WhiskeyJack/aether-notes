@@ -423,3 +423,14 @@ header h1 {
 }
 
 #driveStatus { margin-bottom: 12px; color: var(--accent); font-weight: 600; }
+
+.transcript {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.4;
+  background: var(--bg);
+  padding: 8px 10px;
+  border-radius: 8px;
+  max-height: 80px;
+  overflow-y: auto;
+}
