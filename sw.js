@@ -1,13 +1,11 @@
-const CACHE = 'aether-v3';
+const CACHE = 'aether-v4';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './manifest.json',
-  './icon.svg',
-  './icon-192.png',
-  './icon-512.png'
+  './icon.svg'
 ];
 
 self.addEventListener('install', (e) => {
