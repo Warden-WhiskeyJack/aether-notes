@@ -1,31 +1,28 @@
 # Aether Notes
 
-The best-of-the-best notes app combining the strengths of Google Keep, OneNote, Speechnotes, and more.
+Premium offline-first notes app. Rich text, folders, dictation, voice notes, proper PWA install, and automatic Google Drive backup.
 
 ## Features
-- Instant quick capture
-- Full typing
-- Live dictation (speech-to-text)
-- Recordable voice notes with playback
-- Tags, pinning, powerful search
-- Single local repository (offline-first)
-- Export backups you can upload to Google Drive
-- Installable as a Progressive Web App on Android
+- Rich text (bold, italic, bullets, numbered lists, headings)
+- Folders + pin + search
+- Live dictation (Chrome)
+- Voice note recording & playback
+- Automatic Google Drive backup (once connected)
+- Full PWA — installable on Android home screen (standalone, offline)
 
-## How to install on your Android phone
+## Install on Android
+1. Make the repo public temporarily (or use a hosting method that serves the files over HTTPS).
+2. Enable GitHub Pages: Settings → Pages → Deploy from `main` / root.
+3. Open the Pages URL in Chrome.
+4. Tap the Install banner (or menu → Install app / Add to Home screen).
+5. Make the repo private again if desired. The installed app continues to work offline from its local cache.
 
-### Option 1 — Easiest (recommended)
-1. Enable GitHub Pages in the repo settings (Settings → Pages → Deploy from branch → main).
-2. Open the site URL in Chrome on your Android phone.
-3. Tap the menu (⋮) → **Add to Home screen** or **Install app**.
-4. It will appear like a native app.
+## Google Drive auto-backup
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) → APIs & Services → Credentials.
+2. Create an **OAuth client ID** of type **Web application**.
+3. Add your Pages origin (e.g. `https://yourusername.github.io`) under Authorized JavaScript origins.
+4. Enable the Google Drive API.
+5. In the app, tap the cloud icon, paste the Client ID, and Connect.
+6. After that, every change auto-syncs to a single file `aether-notes-backup.json` in your Drive.
 
-## Google Drive
-- Use the **Export** button to download a full JSON backup or individual Markdown notes.
-- Upload those files to a folder in Google Drive.
-- Your notes stay in one repository on the phone and you always have a Drive copy.
-
-## Permissions
-The first time you use Dictate or Record Voice, allow microphone access.
-
-Enjoy your single source of truth for notes.
+Notes themselves never leave your device until you connect Drive. Even then only you (via your Google account) can see the backup file.
