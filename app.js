@@ -53,7 +53,8 @@ function renderList(filter = '') {
   let filtered = notes.filter(n => {
     if (activeFolder !== 'all' && n.folderId !== activeFolder) return false;
     if (!q) return true;
-    const text = (n.title || '') + ' ' + (n.content || '').replace(/<[^>]+>/g, ' ');
+    const transcripts = (n.voiceNotes || []).map(v => v.transcript || '').join(' ');
+    const text = (n.title || '') + ' ' + (n.content || '').replace(/<[^>]+>/g, ' ') + ' ' + transcripts;
     return text.toLowerCase().includes(q);
   });
 
@@ -290,20 +291,57 @@ async function toggleRecord() {
   else await startRecording();
 }
 
+let currentTranscript = '';
+let voiceRecognition = null;
+
 async function startRecording() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     audioChunks = [];
+    currentTranscript = '';
+
+    // Parallel speech recognition for auto-transcript
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      voiceRecognition = new SR();
+      voiceRecognition.continuous = true;
+      voiceRecognition.interimResults = true;
+      voiceRecognition.lang = 'en-US';
+      voiceRecognition.onresult = (e) => {
+        let final = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) final += e.results[i][0].transcript + ' ';
+        }
+        if (final) currentTranscript += final;
+      };
+      voiceRecognition.onerror = () => {};
+      voiceRecognition.onend = () => {
+        if (isRecording && voiceRecognition) {
+          try { voiceRecognition.start(); } catch (e) {}
+        }
+      };
+      try { voiceRecognition.start(); } catch (e) {}
+    }
+
     mediaRecorder = new MediaRecorder(stream);
     mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
     mediaRecorder.onstop = () => {
+      if (voiceRecognition) {
+        try { voiceRecognition.stop(); } catch (e) {}
+        voiceRecognition = null;
+      }
       const blob = new Blob(audioChunks, { type: 'audio/webm' });
       const reader = new FileReader();
       reader.onloadend = () => {
         const note = notes.find(n => n.id === currentNoteId);
         if (!note) return;
         if (!note.voiceNotes) note.voiceNotes = [];
-        note.voiceNotes.push({ id: uid(), data: reader.result, created: Date.now() });
+        note.voiceNotes.push({
+          id: uid(),
+          data: reader.result,
+          transcript: currentTranscript.trim(),
+          created: Date.now()
+        });
         saveData();
         renderVoiceNotes(note);
       };
@@ -336,7 +374,10 @@ function renderVoiceNotes(note) {
   }
   list.innerHTML = note.voiceNotes.map(v => `
     <div class="voice-item">
-      <audio controls src="${v.data}"></audio>
+      <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
+        <audio controls src="${v.data}"></audio>
+        ${v.transcript ? `<div class="transcript">${escapeHtml(v.transcript)}</div>` : '<div class="transcript" style="color:var(--muted);font-style:italic;">No transcript captured</div>'}
+      </div>
       <button data-id="${v.id}">Delete</button>
     </div>
   `).join('');
