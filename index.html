@@ -2,24 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Aether">
   <title>Aether Notes</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div id="installBanner" class="install-banner" hidden>
+    <span>Install Aether Notes for the full app experience</span>
+    <button id="installBtn">Install</button>
+    <button id="dismissInstall" aria-label="Dismiss">✕</button>
+  </div>
+
   <div class="app" id="app">
     <header>
-      <h1>Aether Notes</h1>
+      <div class="header-top">
+        <button id="foldersToggle" class="icon-btn" aria-label="Folders">☰</button>
+        <h1>Aether</h1>
+        <button id="driveBtn" class="icon-btn" title="Google Drive">☁️</button>
+      </div>
       <div class="search-bar">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input type="search" id="search" placeholder="Search notes..." autocomplete="off">
+        <input type="search" id="search" placeholder="Search notes…" autocomplete="off">
       </div>
+      <div class="folder-chips" id="folderChips"></div>
     </header>
+
     <div class="notes-list" id="notesList"></div>
     <button class="fab" id="newNoteBtn" aria-label="New note">+</button>
   </div>
+
+  <!-- Folders sidebar -->
+  <aside id="foldersPanel" class="folders-panel">
+    <div class="panel-header">
+      <h2>Folders</h2>
+      <button id="closeFolders">✕</button>
+    </div>
+    <div id="foldersList"></div>
+    <button id="newFolderBtn" class="btn-secondary">+ New folder</button>
+  </aside>
 
   <!-- Editor -->
   <div class="editor" id="editor">
@@ -28,38 +55,60 @@
       <input type="text" class="editor-title" id="noteTitle" placeholder="Title">
       <div class="editor-actions">
         <button class="icon-btn" id="pinBtn" title="Pin">📌</button>
-        <button class="icon-btn" id="tagsBtn" title="Tags">#</button>
+        <button class="icon-btn" id="folderBtn" title="Folder">📁</button>
         <button class="icon-btn" id="deleteBtn" title="Delete">🗑️</button>
       </div>
     </div>
+
+    <div class="format-toolbar">
+      <button data-cmd="bold" title="Bold"><b>B</b></button>
+      <button data-cmd="italic" title="Italic"><i>I</i></button>
+      <button data-cmd="insertUnorderedList" title="Bullets">•</button>
+      <button data-cmd="insertOrderedList" title="Numbered">1.</button>
+      <button data-cmd="formatBlock" data-value="H2" title="Heading">H</button>
+    </div>
+
     <div class="editor-body">
-      <textarea id="noteContent" placeholder="Start writing, or dictate..."></textarea>
+      <div id="noteContent" contenteditable="true" class="content-editable" placeholder="Start writing, or dictate…"></div>
       <div class="voice-section" id="voiceSection">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>Voice Notes</strong>
-        </div>
+        <strong>Voice Notes</strong>
         <div class="voice-list" id="voiceList"></div>
       </div>
     </div>
+
     <div class="toolbar">
       <button id="dictateBtn">🎙️ Dictate</button>
-      <button id="recordBtn">🔴 Record Voice</button>
-      <button id="exportBtn">📤 Export</button>
+      <button id="recordBtn">🔴 Voice</button>
     </div>
   </div>
 
-  <!-- Tags Modal -->
-  <div class="modal" id="tagsModal">
+  <!-- Drive status / config modal -->
+  <div class="modal" id="driveModal">
     <div class="modal-content">
-      <h2>Tags</h2>
-      <input type="text" id="tagInput" placeholder="Add a tag and press Enter">
-      <div id="currentTags" style="margin:12px 0;display:flex;flex-wrap:wrap;gap:6px;"></div>
+      <h2>Google Drive</h2>
+      <p id="driveStatus">Not connected</p>
+      <label>Google OAuth Client ID (Web application)</label>
+      <input type="text" id="clientIdInput" placeholder="xxxx.apps.googleusercontent.com">
+      <p class="hint">Create a Web client in Google Cloud Console → APIs & Services → Credentials. Add your Pages origin as authorized JavaScript origin.</p>
       <div class="modal-actions">
-        <button class="btn-secondary" id="closeTags">Done</button>
+        <button class="btn-secondary" id="closeDrive">Close</button>
+        <button class="btn-primary" id="connectDrive">Connect & Sync</button>
       </div>
     </div>
   </div>
 
+  <div class="modal" id="folderModal">
+    <div class="modal-content">
+      <h2>Move to folder</h2>
+      <select id="folderSelect"></select>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="closeFolderModal">Cancel</button>
+        <button class="btn-primary" id="saveFolder">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="app.js"></script>
 </body>
 </html>
