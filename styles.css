@@ -479,3 +479,50 @@ header h1 {
   max-height: 80px;
   overflow-y: auto;
 }
+
+/* Themes */
+body.theme-forest {
+  --bg: #0c1410;
+  --surface: #152018;
+  --surface2: #1e2c22;
+  --text: #e8f0ea;
+  --muted: #8aa896;
+  --accent: #4ade80;
+  --accent2: #22c55e;
+}
+body.theme-sunset {
+  --bg: #140f0c;
+  --surface: #221a14;
+  --surface2: #2e241c;
+  --text: #f5efe8;
+  --muted: #b8a898;
+  --accent: #fb923c;
+  --accent2: #f97316;
+}
+body.theme-rose {
+  --bg: #140c10;
+  --surface: #221418;
+  --surface2: #2e1c22;
+  --text: #f5e8ec;
+  --muted: #b898a4;
+  --accent: #f472b6;
+  --accent2: #ec4899;
+}
+body.theme-slate {
+  --bg: #0f1115;
+  --surface: #1a1d24;
+  --surface2: #242830;
+  --text: #e8eaed;
+  --muted: #9aa0a8;
+  --accent: #94a3b8;
+  --accent2: #64748b;
+}
+body.theme-midnight {
+  --bg: #0c0a14;
+  --surface: #161222;
+  --surface2: #1e182e;
+  --text: #ece8f5;
+  --muted: #a098b8;
+  --accent: #a78bfa;
+  --accent2: #8b5cf6;
+}
