@@ -293,14 +293,64 @@ async function toggleRecord() {
 
 let currentTranscript = '';
 let voiceRecognition = null;
+let audioContext = null;
+let analyser = null;
+let levelAnim = null;
+
+function showLevelMeter() {
+  let meter = document.getElementById('levelMeter');
+  if (!meter) {
+    const section = document.getElementById('voiceSection');
+    if (!section) return;
+    meter = document.createElement('div');
+    meter.id = 'levelMeter';
+    meter.className = 'level-meter';
+    meter.innerHTML = '<div class="level-bar" id="levelBar"></div>';
+    section.insertBefore(meter, section.firstChild);
+  }
+  meter.classList.add('active');
+}
+
+function hideLevelMeter() {
+  const meter = document.getElementById('levelMeter');
+  if (meter) meter.classList.remove('active');
+  if (levelAnim) cancelAnimationFrame(levelAnim);
+  levelAnim = null;
+}
+
+function startLevelMonitor(stream) {
+  try {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioContext.createMediaStreamSource(stream);
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const bar = document.getElementById('levelBar');
+    function tick() {
+      if (!isRecording) return;
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const avg = sum / data.length;
+      const pct = Math.min(100, Math.round(avg * 1.4));
+      if (bar) bar.style.width = pct + '%';
+      levelAnim = requestAnimationFrame(tick);
+    }
+    tick();
+  } catch (e) {
+    console.warn('Level meter failed', e);
+  }
+}
 
 async function startRecording() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     audioChunks = [];
     currentTranscript = '';
+    showLevelMeter();
+    startLevelMonitor(stream);
 
-    // Parallel speech recognition for auto-transcript
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SR) {
       voiceRecognition = new SR();
@@ -324,11 +374,18 @@ async function startRecording() {
     }
 
     mediaRecorder = new MediaRecorder(stream);
-    mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) audioChunks.push(e.data);
+    };
     mediaRecorder.onstop = () => {
+      hideLevelMeter();
       if (voiceRecognition) {
         try { voiceRecognition.stop(); } catch (e) {}
         voiceRecognition = null;
+      }
+      if (audioContext) {
+        try { audioContext.close(); } catch (e) {}
+        audioContext = null;
       }
       const blob = new Blob(audioChunks, { type: 'audio/webm' });
       const reader = new FileReader();
@@ -348,11 +405,12 @@ async function startRecording() {
       reader.readAsDataURL(blob);
       stream.getTracks().forEach(t => t.stop());
     };
-    mediaRecorder.start();
+    mediaRecorder.start(250);
     isRecording = true;
     document.getElementById('recordBtn').textContent = '⏹️ Stop';
     document.getElementById('recordBtn').classList.add('listening');
   } catch (err) {
+    hideLevelMeter();
     alert('Microphone permission required.');
   }
 }
@@ -374,7 +432,7 @@ function renderVoiceNotes(note) {
   }
   list.innerHTML = note.voiceNotes.map(v => `
     <div class="voice-item">
-      <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
+      <div class="voice-main">
         <audio controls src="${v.data}"></audio>
         ${v.transcript ? `<div class="transcript">${escapeHtml(v.transcript)}</div>` : '<div class="transcript" style="color:var(--muted);font-style:italic;">No transcript captured</div>'}
       </div>
