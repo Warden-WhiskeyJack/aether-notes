@@ -571,6 +571,24 @@ document.getElementById('dismissInstall').addEventListener('click', () => {
   document.getElementById('installBanner').hidden = true;
 });
 
+// ---------- Themes ----------
+const THEMES = ['ocean', 'forest', 'sunset', 'rose', 'slate', 'midnight'];
+const THEME_KEY = 'aether_theme';
+
+function applyTheme(name) {
+  document.body.className = name === 'ocean' ? '' : 'theme-' + name;
+  localStorage.setItem(THEME_KEY, name);
+}
+
+function cycleTheme() {
+  const current = localStorage.getItem(THEME_KEY) || 'ocean';
+  const idx = THEMES.indexOf(current);
+  const next = THEMES[(idx + 1) % THEMES.length];
+  applyTheme(next);
+}
+
+applyTheme(localStorage.getItem(THEME_KEY) || 'ocean');
+
 // ---------- Events ----------
 document.getElementById('newNoteBtn').addEventListener('click', createNote);
 document.getElementById('backBtn').addEventListener('click', closeEditor);
@@ -588,6 +606,7 @@ document.getElementById('closeFolders').addEventListener('click', () => {
   document.getElementById('foldersPanel').classList.remove('open');
 });
 document.getElementById('newFolderBtn').addEventListener('click', newFolder);
+document.getElementById('themeBtn').addEventListener('click', cycleTheme);
 document.getElementById('driveBtn').addEventListener('click', openDriveModal);
 document.getElementById('closeDrive').addEventListener('click', () => {
   document.getElementById('driveModal').classList.remove('open');
